@@ -54,13 +54,19 @@ class wizard_run(osv.osv_memory):
             fyc.write({'force_recreation_period_moves': False})
             return {'type': 'ir.actions.act_window_close'}
         if fyc.check_invalid_period_moves:
-            self._check_invalid_period_moves(cr, uid, fyc, context)
+            action = self._check_invalid_period_moves(cr, uid, fyc, context)
+            if action:
+                return action
         # Check for draft moves if needed
         if fyc.check_draft_moves:
-            self._check_draft_moves(cr, uid, fyc, context)
+            action = self._check_draft_moves(cr, uid, fyc, context)
+            if action:
+                return action
         # Check for unbalanced moves if needed
         if fyc.check_unbalanced_moves:
-            self._check_unbalanced_moves(cr, uid, fyc, context)
+            action = self._check_unbalanced_moves(cr, uid, fyc, context)
+            if action:
+                return action
         # Create L&P move if needed
         if fyc.create_loss_and_profit and not fyc.loss_and_profit_move_id:
             self.create_closing_move(cr, uid, 'loss_and_profit', fyc, context)
@@ -121,6 +127,18 @@ class wizard_run(osv.osv_memory):
     ############################################################################
     # CHECK OPERATIONS
     ############################################################################
+    def _open_moves_action(self, move_ids, name):
+        return {
+            'type': 'ir.actions.act_window',
+            'name': name,
+            'res_model': 'account.move',
+            'view_type': 'form',
+            'view_mode': 'tree,form',
+            'view_id': False,
+            'domain': [('id', 'in', move_ids)],
+            'target': 'current',
+        }
+
     def _check_invalid_period_moves(self, cr, uid, fyc, context):
         """
         Checks for moves with invalid period on the fiscal year that is being closed
@@ -144,11 +162,9 @@ class wizard_run(osv.osv_memory):
                                 ('date', '>=', fyc.closing_fiscalyear_id.date_start),
                                 ('date', '<=', fyc.closing_fiscalyear_id.date_stop),
                             ], context=context))
-        # If one or more moves where found, raise an exception
-        if len(account_move_ids):
-            invalid_period_moves = pool.get('account.move').browse(cr, uid, account_move_ids, context)
-            str_invalid_period_moves = '\n'.join(['id: %s, date: %s, number: %s, ref: %s' % (move.id, move.date, move.name, move.ref) for move in invalid_period_moves])
-            raise osv.except_osv(_('Error'), _('One or more moves with invalid period or date found on the fiscal year: \n%s') % str_invalid_period_moves)
+        if account_move_ids:
+            return self._open_moves_action(account_move_ids, _('Registrazioni con data o periodo errati'))
+        return False
 
 
     def _check_draft_moves(self, cr, uid, fyc, context):
@@ -169,11 +185,9 @@ class wizard_run(osv.osv_memory):
                                 ('period_id', 'in', period_ids),
                                 ('state', '=', 'draft'),
                             ], context=context)
-        # If one or more draft moves where found, raise an exception
-        if len(account_move_ids):
-            draft_moves = pool.get('account.move').browse(cr, uid, account_move_ids, context)
-            str_draft_moves = '\n'.join(['id: %s, date: %s, number: %s, ref: %s' % (move.id, move.date, move.name, move.ref) for move in draft_moves])
-            raise osv.except_osv(_('Error'), _('One or more draft moves found: \n%s') % str_draft_moves)
+        if account_move_ids:
+            return self._open_moves_action(account_move_ids, _('Registrazioni in bozza'))
+        return False
 
     def _check_unbalanced_moves(self, cr, uid, fyc, context):
         """
@@ -202,10 +216,9 @@ class wizard_run(osv.osv_memory):
                 amount += (line.debit - line.credit)
             if round(abs(amount), pool.get('decimal.precision').precision_get(cr, uid, 'Account')) > 0:
                 unbalanced_moves.append(move)
-        # If one or more unbalanced moves where found, raise an exception
-        if len(unbalanced_moves):
-            str_unbalanced_moves = '\n'.join(['id: %s, date: %s, number: %s, ref: %s' % (move.id, move.date, move.name, move.ref) for move in unbalanced_moves])
-            raise osv.except_osv(_('Error'), _('One or more unbalanced moves found: \n%s') % str_unbalanced_moves)
+        if unbalanced_moves:
+            return self._open_moves_action([move.id for move in unbalanced_moves], _('Registrazioni sbilanciate'))
+        return False
 
 
     ############################################################################
